@@ -1,6 +1,6 @@
 # Sorcery Client
 
-A web-based game client for playing [Sorcery: Contested Realm](https://www.sorcerytcg.com/) online. Features a 3D game board, real-time multiplayer, draft/sealed modes, deck building, tournaments, and CPU bot opponents.
+A web-based client for playing [Sorcery: Contested Realm](https://www.sorcerytcg.com/) online. Features a 3D game board, real-time multiplayer, draft/sealed modes, deck building, tournaments, and CPU bot opponents.
 
 Play now at [realms.cards](https://realms.cards).
 
