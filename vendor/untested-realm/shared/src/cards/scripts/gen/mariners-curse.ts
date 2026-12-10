@@ -2,13 +2,14 @@ import { registerScript } from '../registry'
 import { getCard } from '../../db'
 import { pushLog, trySubmerge } from '../../../engine/effects'
 import { isWaterSite, siteAt } from '../../../engine/grid'
+import { auraRegionAt } from '../../../engine/statics'
 
 // 'Whenever a minion enters an affected water site, submerge it and return
 //  Mariner's Curse to its owner's hand.'
 registerScript("Mariner's Curse", {
   onUnitEntersSquare: (ctx, moved, from) => {
     const aura = ctx.state.auras[ctx.sourceId]
-    if (!aura || moved.isAvatar || moved.region !== 'surface') return
+    if (!aura || moved.isAvatar || moved.region !== auraRegionAt(ctx.state, moved.x, moved.y)) return
     // surfacing (or submerging) within the SAME site is not "entering" it — as for Giant Shark
     if (from && from.x === moved.x && from.y === moved.y) return
     if (!aura.squares.some((s) => s.x === moved.x && s.y === moved.y)) return

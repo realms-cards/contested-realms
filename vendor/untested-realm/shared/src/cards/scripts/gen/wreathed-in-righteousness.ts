@@ -10,7 +10,7 @@ registerScript('Wreathed in Righteousness', {
     const t = ctx.targets[0]
     if (!t || !('square' in t)) return
     const { x, y } = t.square
-    const region = t.square.region ?? 'surface'
+    const region = t.square.region ?? ctx.caster!.region
     for (const u of unitsAt(ctx.state, x, y, region)) {
       if (!u.isAvatar) wardUnit(ctx.state, u)
     }

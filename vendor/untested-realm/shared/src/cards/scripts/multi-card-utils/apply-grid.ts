@@ -86,7 +86,8 @@ export function mergeCells(cells: { x: number; y: number; dmg: number }[]): { x:
 }
 
 export function applyGrid(ctx: EffectAPI, origin: { x: number; y: number }, cells: Cell[], dir: Dir, opts: GridOpts = {}) {
-  const region = opts.region === 'allRegions' ? undefined : opts.region ?? ctx.caster?.region ?? 'surface'
+  // default: the source's own region — the caster (a unit source is its own caster), or a non-casting artifact
+  const region = opts.region === 'allRegions' ? undefined : opts.region ?? ctx.caster?.region ?? ctx.state.artifacts[ctx.sourceId]?.region
   const resolved = resolveCells(ctx.state, origin, cells, dir, opts)
   recordAreaReveal(ctx.state, resolved) // the whole printed area lights up in the both-player reveal
   // Day of Judgment (FAQ): ALL Evil minions across the whole area are banished FIRST — resolving

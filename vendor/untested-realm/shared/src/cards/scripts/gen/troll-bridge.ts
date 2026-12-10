@@ -1,5 +1,5 @@
 import { registerScript, getScript, type EffectAPI } from '../registry'
-import type { GameState, PlayerId } from '../../../engine/types'
+import type { GameState, PlayerId, UnitState } from '../../../engine/types'
 import { pushLog, toCemetery, isCasterLocked, dealDamageToUnit, makeCtx } from '../../../engine/effects'
 import { isDisabled } from '../../../engine/statics'
 
@@ -69,7 +69,10 @@ const TOLL_TITLE = 'Pay the toll: discard a card? (skip to be struck)'
  *  up to its outermost carrier, then everything carried below — since they all enter at once */
 function enemiesEnteringWith(state: GameState, unitId: string, bridgeController: PlayerId | null): number {
   let root = state.units[unitId]
-  while (root?.carriedBy && state.units[root.carriedBy]) root = state.units[root.carriedBy]
+  // only a carrier that came along: a unit dragged off its carrier (Grapple Shot) is still marked carried
+  // when it enters, but the carrier it left behind isn't entering with it
+  const along = (u: UnitState, c: UnitState | undefined): c is UnitState => !!c && c.x === u.x && c.y === u.y && c.region === u.region
+  while (root?.carriedBy && along(root, state.units[root.carriedBy])) root = state.units[root.carriedBy]
   if (!root) return 0
   let n = 0
   const stack = [root]

@@ -1,6 +1,7 @@
 import { registerScript } from '../registry'
 import { siteAt } from '../../../engine/grid'
 import { protectedFromNonUnits } from '../../../engine/statics'
+import type { Region } from '../../../engine/types'
 
 // 'Minions and artifacts atop affected sites are disabled.' The usual 2×2 aura area (no pattern is
 // printed). "Atop" a site is its surface: a burrowed or submerged minion beneath it is untouched, and a
@@ -8,8 +9,8 @@ import { protectedFromNonUnits } from '../../../engine/statics'
 // ground or carried by a unit atop the site — lose their text like a silenced one (artScript); automatons
 // are minions and are disabled outright. A unit Protected from all but units (Humming Hummocks) ignores it.
 // (Rubble is a site too — codex)
-const atopAffectedSite = (state: Parameters<typeof siteAt>[0], x: number, y: number, region: string | undefined): boolean =>
-  (region ?? 'surface') === 'surface' && !!siteAt(state, x, y)
+const atopAffectedSite = (state: Parameters<typeof siteAt>[0], x: number, y: number, region: Region): boolean =>
+  region === 'surface' && !!siteAt(state, x, y)
 
 registerScript('Man-made Ice Age', {
   auraDisablesUnit: (state, aura, unit) => {
@@ -20,6 +21,6 @@ registerScript('Man-made Ice Age', {
     const bearer = art.carriedBy ? state.units[art.carriedBy] : undefined
     const x = bearer?.x ?? art.x
     const y = bearer?.y ?? art.y
-    return atopAffectedSite(state, x, y, bearer?.region ?? art.region)
+    return atopAffectedSite(state, x, y, bearer ? bearer.region : art.region)
   },
 })

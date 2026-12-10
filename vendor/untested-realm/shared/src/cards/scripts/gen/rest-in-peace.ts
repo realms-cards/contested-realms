@@ -1,6 +1,6 @@
 import { registerScript } from '../registry'
 import { pushLog, moveProtected } from '../../../engine/effects'
-import { effSubtypes, footprintAllTerrain } from '../../../engine/statics'
+import { auraRegionAt, effSubtypes, footprintAllTerrain } from '../../../engine/statics'
 import { syncCarried } from '../../../engine/carrying'
 
 // 'Whenever a Spirit or Undead minion occupies affected land sites, burrow it.'
@@ -9,7 +9,7 @@ import { syncCarried } from '../../../engine/carrying'
 registerScript('Rest in Peace', {
   onUnitEntersSquare: (ctx, moved) => {
     const aura = ctx.state.auras[ctx.sourceId]
-    if (!aura || moved.isAvatar || moved.region !== 'surface') return
+    if (!aura || moved.isAvatar || moved.region !== auraRegionAt(ctx.state, moved.x, moved.y)) return
     if (!aura.squares.some((s) => s.x === moved.x && s.y === moved.y)) return
     const st = effSubtypes(ctx.state, moved)
     if (!st.includes('Spirit') && !st.includes('Undead')) return

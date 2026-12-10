@@ -522,10 +522,13 @@ function answerPrompt(state: GameState, me: PlayerId, prompt: any): Action {
       // from hand (pickTargetFor) — at enemies, never at the bot's own empty site
       if (only?.length && prompt.cont === 'effectcast:sqtarget') {
         const regions: Record<string, Region> = prompt.ctx?.regions ?? {}
+        // an unlisted square resolves in the caster's region, as the engine's effectcast:sqtarget does
+        const pc = state.flow?.pendingCasts?.[prompt.ctx?.cardId]
+        const casterRegion = (state.units[pc?.casterId ?? ''] ?? state.units[state.players[me].avatarUnitId]).region
         let best: { x: number; y: number } | undefined
         let bestScore = 0
         for (const c of only) {
-          const at = unitsAt(state, c.x, c.y, regions[`${c.x},${c.y}`] ?? 'surface')
+          const at = unitsAt(state, c.x, c.y, regions[`${c.x},${c.y}`] ?? casterRegion)
           const score = at.filter((u) => u.controller !== me).length - at.filter((u) => u.controller === me).length +
             (at.some((u) => u.isAvatar && u.controller !== me) ? 5 : 0)
           if (score > bestScore) { bestScore = score; best = c }
@@ -541,10 +544,10 @@ function answerPrompt(state: GameState, me: PlayerId, prompt: any): Action {
     }
     case 'chooseCards': {
       const pick: number = prompt.data?.pick ?? 1
-      const total: number = (prompt.data?.cards ?? []).length
-      if (total === 0) return answer([])
+      // only the selectable cards (the rest are shown greyed out — Forgotten Tomb's non-minions)
+      const idx: number[] = Array.isArray(prompt.data?.selectable) ? prompt.data.selectable : (prompt.data?.cards ?? []).map((_: unknown, i: number) => i)
       // pick the best `pick` cards for a hand/tutor grab, else the first N.
-      return answer(Array.from({ length: Math.min(pick, total) }, (_, i) => i))
+      return answer(idx.slice(0, pick))
     }
     case 'orderCards': {
       // Cover this kind with a sensible order (the legacy bot fell through to
@@ -612,6 +615,8 @@ function yesNoChoice(state: GameState, me: PlayerId, prompt: any): boolean {
 function chooseOptionChoice(state: GameState, me: PlayerId, prompt: any): any {
   const options: any[] = prompt.data?.options ?? []
   if (!options.length) return null
+  // the card names the option a computer player always takes (Legion of Gall: the opponent's collection)
+  if (prompt.data?.botChoice !== undefined && options.includes(prompt.data.botChoice)) return prompt.data.botChoice
   const score = (o: any): number => {
     const s = String(typeof o === 'string' ? o : o?.label ?? o?.name ?? '').toLowerCase()
     let v = 0
@@ -1405,7 +1410,7 @@ function castAura(state: GameState, me: PlayerId, cand: CastCand, caster: UnitSt
     for (let y = 0; y < 3; y++) {
       if (placement) {
         try {
-          if (placement(state, me, { x, y }) !== null) continue
+          if (placement(state, me, { x, y }, caster) !== null) continue // "nearby" is from the caster
         } catch {
           continue
         }
@@ -1718,7 +1723,7 @@ function siteAnchor(s: SiteState, me: PlayerId): UnitState {
 
 function artifactAnchor(state: GameState, a: any, me: PlayerId): UnitState {
   if (a.carriedBy && state.units[a.carriedBy]) return state.units[a.carriedBy]
-  return { id: a.id, name: a.name, controller: me, isAvatar: false, x: a.x, y: a.y, region: a.region ?? 'surface', damage: 0, tapped: false, enteredTurn: 0, modifiers: [], carrying: [], carryingUnits: [], usedThisTurn: {} } as unknown as UnitState
+  return { id: a.id, name: a.name, controller: me, isAvatar: false, x: a.x, y: a.y, region: a.region, damage: 0, tapped: false, enteredTurn: 0, modifiers: [], carrying: [], carryingUnits: [], usedThisTurn: {} } as unknown as UnitState
 }
 
 // ---------- unit turn (fight incl. SITE ATTACKS + avatar aggression) ----------

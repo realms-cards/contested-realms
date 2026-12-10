@@ -26,7 +26,7 @@ registerScript('Led Astray', {
   onCast: (ctx) => {
     const t = ctx.targets[0]
     if (!t || !('square' in t)) return
-    const from: From = { x: t.square.x, y: t.square.y, region: t.square.region ?? ctx.caster?.region ?? 'surface' }
+    const from: From = { x: t.square.x, y: t.square.y, region: t.square.region ?? ctx.caster!.region }
     const enemies = enemiesAt(ctx.state, from, ctx.controller)
     if (!enemies.length) return ctx.log('No enemies there.')
     ctx.ask(

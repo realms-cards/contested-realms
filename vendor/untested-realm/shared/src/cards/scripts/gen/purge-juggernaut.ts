@@ -32,8 +32,9 @@ registerScript('Purge Juggernaut', {
 // Taps the Juggernaut and kills every other (non-avatar) minion at (x,y).
 function purgeKill(ctx: EffectAPI, x: number, y: number): void {
   const self = ctx.state.units[ctx.sourceId]
-  if (self) tapUnit(ctx.state, self)
-  for (const u of unitsAt(ctx.state, x, y, self?.region ?? 'surface')) {
+  if (!self) return
+  tapUnit(ctx.state, self)
+  for (const u of unitsAt(ctx.state, x, y, self.region)) {
     if (!u.isAvatar && u.id !== ctx.sourceId) killUnit(ctx.state, u.id)
   }
   checkStateBased(ctx.state)

@@ -18,7 +18,7 @@ registerScript('Sparkmage', {
       const dmg = ctx.state.flow?.airCastSum?.[ctx.controller] ?? 0
       if (dmg <= 0) return ctx.log('No Air thresholds cast this turn — the spark fizzles.')
       const sq = t.square
-      const candidates = unitsAt(ctx.state, sq.x, sq.y, sq.region ?? 'surface').filter((u) => u.id !== self.id)
+      const candidates = unitsAt(ctx.state, sq.x, sq.y, sq.region ?? self.region).filter((u) => u.id !== self.id)
       if (!candidates.length) return ctx.log('No other unit there.')
       // random target → Kythera/Black Cat (choose any) or Lucky Charm (roll N+1, choose)
       const pick = ctx.lucky(candidates.map((u) => ({ label: u.name, payload: u.id })), 'zap', 'cards', { dmg })

@@ -8,7 +8,13 @@ import type { PlayerId } from '../../../engine/types'
 //  on The Immortal Throne, they draw a card and add a level counter. /
 //  At level 8 or more, an Avatar here alone wins the game.'
 registerScript('The Immortal Throne', {
-  onSpellCast: (ctx, by, cardName) => throneLevel(ctx, by, getCard(cardName).cost ?? 0),
+  // an X-cost spell (printed cost null) has no cost until X is paid on resolution: it is judged then,
+  // at the X chosen before any cost modifier (FAQ: Assorted Animals cast for 2 is a 2-cost spell)
+  onSpellCast: (ctx, by, cardName) => {
+    const cost = getCard(cardName).cost
+    if (cost !== null && cost !== undefined) throneLevel(ctx, by, cost)
+  },
+  onXCostPaid: (ctx, by, _cardName, x) => throneLevel(ctx, by, x),
   onSitePlayed: (ctx, by) => throneLevel(ctx, by, 0),
   endOfEveryTurn: (ctx) => {
     const art = ctx.state.artifacts[ctx.sourceId]

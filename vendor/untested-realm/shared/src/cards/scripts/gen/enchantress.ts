@@ -1,6 +1,7 @@
 import { registerScript } from '../registry'
 import { getCard } from '../../db'
 import { pushLog } from '../../../engine/effects'
+import { auraRegionAt } from '../../../engine/statics'
 import type { PlayerId, Region } from '../../../engine/types'
 
 // 'Whenever you cast a spell, you may animate target aura until your next turn.
@@ -47,13 +48,13 @@ registerScript('Enchantress', {
       let extraSquares: { x: number; y: number; region: Region }[] | undefined
       if (aura.edge) {
         x = aura.edge.a.x; y = aura.edge.a.y
-        extraSquares = [{ x: aura.edge.b.x, y: aura.edge.b.y, region: 'surface' }]
+        extraSquares = [{ x: aura.edge.b.x, y: aura.edge.b.y, region: auraRegionAt(ctx.state, aura.edge.b.x, aura.edge.b.y) }]
       } else if (aura.squares.length >= 4) {
         const tl = aura.anchor ?? { x: Math.min(...aura.squares.map((s) => s.x)), y: Math.min(...aura.squares.map((s) => s.y)) }
         x = tl.x; y = tl.y; size = '2x2'
       } else {
         x = aura.squares[0].x; y = aura.squares[0].y
-        const rest = aura.squares.slice(1).map((s) => ({ x: s.x, y: s.y, region: 'surface' as Region }))
+        const rest = aura.squares.slice(1).map((s) => ({ x: s.x, y: s.y, region: auraRegionAt(ctx.state, s.x, s.y) }))
         extraSquares = rest.length ? rest : undefined
       }
       // Summoning sickness ONLY if the aura itself was cast this turn (FAQ-style:
@@ -62,7 +63,7 @@ registerScript('Enchantress', {
       ctx.state.units[unitId] = {
         id: unitId, cardId: aura.cardId, name: aura.name, owner: ctx.state.cards[aura.cardId]?.owner ?? ctx.controller,
         // FAQ3: opponent still controls the aura minion when their aura is animated.
-        controller: aura.controller, isAvatar: false, x, y, region: 'surface', tapped: false,
+        controller: aura.controller, isAvatar: false, x, y, region: auraRegionAt(ctx.state, x, y), tapped: false,
         damage: 0, enteredTurn,
         modifiers: [{ kind: 'power', amount: cost, duration: 'permanent', turn: ctx.state.turn, sourcePlayer: ctx.controller }],
         carrying: [], carryingUnits: [], usedThisTurn: {}, counters: { animatedAura: aura.id as any },

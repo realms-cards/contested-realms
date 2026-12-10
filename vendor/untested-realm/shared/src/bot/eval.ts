@@ -505,6 +505,18 @@ function explainEvalRaw(state: GameState, me: PlayerId, w: EvalWeights): EvalBre
   const myTraps = Object.values(state.sites).filter((s) => s.trap && s.owner === me && s.controller === me).length
   if (myTraps) terms.trapUnsprung = w.trapUnsprung * myTraps
 
+  // ── warded sites: a Ward on my site shields it from the foe's next targeted spell/ability; one on an
+  //    enemy site shields it from mine. Modest, and worth more on a BORDER site (orthogonally next to a
+  //    site of the other player) — the front line is where targeted site removal lands. ──
+  let wards = 0
+  for (const s of Object.values(state.sites)) {
+    if (!s.ward || s.isRubble || s.controller === null) continue
+    const other = s.controller === me ? foe : me
+    const border = orthAdjacentWrapped(state, s.x, s.y).some((q) => siteAt(state, q.x, q.y)?.controller === other)
+    wards += (s.controller === me ? 1 : -1) * (w.siteWard + (border ? w.siteWardBorder : 0))
+  }
+  if (wards) terms.siteWard = wards
+
   // premature expansion: a NON-Pathfinder holding sites OUTSIDE home while its home still has fillable
   // voids. A home square holding ANY site (mine, the foe's, rubble) is full. A void counts only if I could
   // actually play a site there now (borders a site I control): one I can't reach doesn't make building
@@ -527,10 +539,22 @@ function explainEvalRaw(state: GameState, me: PlayerId, w: EvalWeights): EvalBre
   // PLAYING it (siteMana/siteControl), not by holding it. Counting it as a full card creates a hoarding
   // trap: holding a site (30) beats playing it (+45 board − 30 lost hand = +15 net), so the bot never
   // develops its mana, never casts, never defends. Count only SPELLS in my (known) hand.
-  const mySpellsInHand = state.players[me].hand.filter((id) => getCard(state.cards[id].name).type !== 'Site').length
-  terms.myHand = w.myHand * mySpellsInHand
+  // Each spell: a small flat worth plus a little per point of mana cost and threshold, so a big card
+  // isn't thrown away like a cheap one — kept far below what casting it is worth.
+  let myHand = 0
+  for (const id of state.players[me].hand) {
+    const name = state.cards[id].name
+    const card = getCard(name)
+    if (card.type === 'Site') continue
+    myHand += card.cost === null || card.cost === undefined ? w.myHandXCost // an X spell: a flat worth
+      : w.myHand + w.myHandPerPoint * (card.cost + thresholdVec(name).reduce((a, b) => a + b, 0))
+  }
+  terms.myHand = myHand
   terms.foeHand = w.foeHand * state.players[foe].hand.length // foe's hand is hidden → all cards unknown
   terms.cemeteryPlayable = w.cemeteryPlayable * cemeteryActivations(state, me).length
+  // my collection (the foe's is hidden): a small worth per copy left, so a fetch has to pay for itself
+  const myCollection = Object.values(state.players[me].collection ?? {}).reduce((a, b) => a + b, 0)
+  if (myCollection) terms.myCollection = w.myCollection * myCollection
   const draws = state.players[me].spellbook.length + state.players[me].atlas.length
   terms.deckoutRisk = -w.deckoutRisk * Math.max(0, 5 - draws)
 

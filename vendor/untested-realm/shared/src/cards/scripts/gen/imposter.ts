@@ -38,7 +38,25 @@ registerScript('Imposter', {
     const pilotedByOpponent = state.flow?.thaisActive === unit.controller && state.activePlayer === unit.controller
     return pilotedByOpponent ? abilities : abilities.filter((a) => !a.flipsSelf)
   },
-  selfKeywords: (state, self) => maskScriptOf(state, self.controller)?.selfKeywords?.(state, self) ?? [],
+  selfKeywords: (state, self) => {
+    const kws = maskScriptOf(state, self.controller)?.selfKeywords?.(state, self) ?? []
+    // FAQ: a Realm-Eater mask's devouring leaves an ONGOING immobilize that only its "digest" removes —
+    // losing the mask before digesting keeps it immobile for good
+    return (self.counters?.mustDigest ?? 0) > 0 && !kws.includes('immobile') ? [...kws, 'immobile'] : kws
+  },
+  // the mask's own power ability (Avatar of Earth: +1 per nearby earth site). Self-only, so it's read
+  // through the self path of powerModifiers and kept out of the cross-unit grant index.
+  grantsPower: (state, self, other) =>
+    other.id === self.id ? maskScriptOf(state, self.controller)?.grantsPower?.(state, self, other) ?? 0 : 0,
+  selfGrantOnly: true,
+  // the mask's combat triggers: Battlemage's draw on a kill, Bladedancer's step-and-attack,
+  // Realm-Eater devouring the sites it strikes
+  onAttackKill: (ctx, victim) => maskScriptOf(ctx.state, ctx.controller)?.onAttackKill?.(ctx, victim),
+  afterAttack: (ctx, attacker, targetUnitId, siteId) =>
+    maskScriptOf(ctx.state, ctx.controller)?.afterAttack?.(ctx, attacker, targetUnitId, siteId),
+  onStrikeSite: (ctx, siteId) => maskScriptOf(ctx.state, ctx.controller)?.onStrikeSite?.(ctx, siteId),
+  onUnitEntersSquare: (ctx, moved, from, via, final) =>
+    maskScriptOf(ctx.state, ctx.controller)?.onUnitEntersSquare?.(ctx, moved, from, via, final),
   // the mask's continuous "modify other units' subtypes" hook must apply too, or a
   // mask like Animist can't tag its animated magics as Spirits while worn.
   subtypeOverride: (state, selfId, unit, st) => {

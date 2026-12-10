@@ -35,7 +35,8 @@ function gallAsk(ctx: EffectAPI, target: PlayerId, taken: string[]): void {
 
 registerScript('Legion of Gall', {
   genesis: (ctx) => {
-    ctx.ask({ kind: 'chooseOption', title: 'The Legion raids whose collection?', data: { options: ['yours', "your opponent's"] } }, 'whose')
+    // a computer player always raids the opponent (banning its own cards is never the play)
+    ctx.ask({ kind: 'chooseOption', title: 'The Legion raids whose collection?', data: { options: ['yours', "your opponent's"], botChoice: "your opponent's" } }, 'whose')
   },
   conts: {
     whose: (ctx, _c, choice) => {

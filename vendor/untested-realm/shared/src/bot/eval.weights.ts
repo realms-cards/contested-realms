@@ -142,11 +142,19 @@ export interface EvalWeights {
   harbingerOwnSlot: number
   /** small bonus per face-down trap of mine still unsprung: springing must gain more than keeping it. */
   trapUnsprung: number
+  /** per warded site: + for mine, − for the foe's. Kept modest. */
+  siteWard: number
+  /** extra on top of siteWard when the warded site borders (orthogonally) a site of the other player. */
+  siteWardBorder: number
 
   // ── Economy / cards ────────────────────────────────────────────────────────
   /** per SPELL in my hand — kept tiny on purpose. A card's value is realised by PLAYING it; a large hand
    *  weight makes the bot hoard (draw + pass) instead of developing. Sites in hand count 0 (see eval.ts). */
   myHand: number
+  /** per point of mana cost + threshold of each SPELL in my hand, on top of myHand. */
+  myHandPerPoint: number
+  /** flat worth of an X-cost spell in my hand (instead of myHand + myHandPerPoint). */
+  myHandXCost: number
   /** flat HP-value the SEARCH credits for DRAWING a card during your turn (≈ 3.5 HP). NOT an evaluate()
    *  term — the search threads it along each line so it survives to the leaf. Crucially the search never
    *  reveals the drawn card: a drawn SPELL ends that line (no inference — you re-plan with the real card
@@ -156,6 +164,8 @@ export interface EvalWeights {
   foeHand: number
   /** per card I can still play/summon from my cemetery (reduced — non-damage resource). */
   cemeteryPlayable: number
+  /** per card copy left in MY collection — small, so the bot doesn't spend fetches for nothing. */
+  myCollection: number
   /** penalty as my draw piles (spellbook + atlas) shrink toward empty (deckout). */
   deckoutRisk: number
 }
@@ -220,12 +230,17 @@ export const DEFAULT_WEIGHTS: EvalWeights = {
   harbingerEnemySlot: 35, // HEAVY — a site wasted on the enemy's Harbinger portent
   harbingerOwnSlot: 20, // prized — developing onto your own Harbinger portents
   trapUnsprung: 6, // small: about one mana's worth of board — keeps a trap for a spring that really pays
+  siteWard: 2, // small: a warded site is a little safer (well below a unit's kwWard 6)
+  siteWardBorder: 2, // a front-line warded site counts 4 in all
 
   drawValue: 35, // ≈ 3.5 HP flat per card drawn this turn (search-applied; drawn card stays unknown)
+  myHandPerPoint: 1, // a cost-3, 1-threshold spell: 5 + 4 = 9; a 7-cost, 3-threshold one: 15
+  myHandXCost: 10, // an X spell (Arcane Barrage, Assorted Animals…)
   myHand: 5, // deliberately tiny — a card's real value is realised by PLAYING it, not holding it. A big
   //            hand weight makes the bot HOARD (draw + pass every turn) instead of developing. Keep just
   //            a whisper so drawing during the turn isn't worthless. (Sites in hand count 0 — see eval.ts.)
   foeHand: -35, // ≈ 3.5 HP per UNKNOWN card in the foe's hand (their hidden options are real threats)
   cemeteryPlayable: 5,
+  myCollection: 2, // below a spell in hand (5): fetching still pays when the card gets used
   deckoutRisk: 30,
 }

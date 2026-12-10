@@ -3,7 +3,7 @@ import { getScript, type AbilityDef, type EffectAPI, type TargetRef } from '../c
 import type { Action, ActionResult, GameState, PlayerId, UnitState } from './types'
 import { doMulligan, keepHand } from './setup'
 import { endTurn, reconcileControlledMana } from './turn'
-import { settleUnitDamage, activePrompt, resolvePrompt, pushLog, pushPrompt, registerCont, drawCards, opponent, makeCtx, checkStateBased, killUnit, tapUnit, checkWard, luckyCandidates, bumpManaSpent, beginAreaReveal, sealAbilityReveal, revealAbility, setActionCredit, restoreActionCredit, reconcileSummonTax, completeDeferredDeaths, finishBattleCapture, runDamageEvent, loseLife } from './effects'
+import { settleUnitDamage, activePrompt, resolvePrompt, pushLog, pushPrompt, registerCont, drawCards, opponent, makeCtx, checkStateBased, killUnit, tapUnit, checkWard, bumpManaSpent, beginAreaReveal, sealAbilityReveal, revealAbility, setActionCredit, restoreActionCredit, reconcileSummonTax, completeDeferredDeaths, finishBattleCapture, runDamageEvent, loseLife } from './effects'
 import { castSpell, playSite, affinity, targetPickProblem, type TargetPick, resolvePendingCast, resolveQueuedCopyCasts, castExtrasProblem, isRegion, settleResolvedMagics } from './casting'
 import { moveAttack, shootProjectile, pickUp, drop, enforceForcedAttacks, resolvePendingMoveAttack } from './combat'
 import { applyJudge } from './judge'
@@ -581,35 +581,9 @@ function activateAbility(
   // is the "caster" (golden glow); its name captions the numbered grid.
   const abilitySrc = state.units[action.sourceId] ?? state.artifacts[action.sourceId]
   beginAreaReveal(state, undefined, abilitySrc?.name, action.sourceId)
-  const abilityCtx = makeCtx(state, action.sourceId, player, targets as any, action.at, action.extra)
-  if (ability.contOwner) {
-    // cross-script grants (Pallid Bust, Vivien, Salmon of Knowledge): asks/lucky
-    // resolve on the ORIGIN script's conts, not the granted-to unit's
-    const origin = ability.contOwner
-    abilityCtx.ask = (prompt, contKey, ctx) => {
-      pushPrompt(state, {
-        player: prompt.player ?? player,
-        kind: prompt.kind,
-        title: prompt.title,
-        data: prompt.data ?? {},
-        cont: `script:${origin}:${contKey}`,
-        ctx: { sourceId: action.sourceId, controller: player, targets, at: action.at, extra: action.extra, ...ctx },
-      })
-    }
-    abilityCtx.lucky = (options, contKey, display = 'options', ctxExtra = {}) => {
-      const r = luckyCandidates(state, player, options)
-      if (!r.choose) return r.payload
-      pushPrompt(state, {
-        player: r.chooser,
-        kind: display === 'cards' ? 'chooseCards' : 'chooseOption',
-        title: r.chooser === player ? 'Lucky Charm: choose an outcome' : 'Determine the outcome',
-        data: display === 'cards' ? { cards: r.options.map((o) => o.label), pick: 1, upTo: false } : { options: r.options.map((o) => o.label) },
-        cont: `script:${origin}:${contKey}`,
-        ctx: { sourceId: action.sourceId, controller: player, targets, at: action.at, extra: action.extra, ...ctxExtra, __opts: r.options.map((o) => o.payload), __labels: r.options.map((o) => o.label) },
-      })
-      return undefined
-    }
-  }
+  // cross-script grants (Pallid Bust, Vivien, Salmon of Knowledge): the whole prompt chain (asks, lucky,
+  // teleport thens — at any depth) resolves on the ORIGIN script's conts, not the granted-to unit's
+  const abilityCtx = makeCtx(state, action.sourceId, player, targets as any, action.at, action.extra, undefined, undefined, ability.contOwner)
   // kill credit (priority 3): the unit activating the ability gets credit for kills it causes
   // (incl. no-damage kills — Asmodeus destroying a minion). For an ARTIFACT ability, credit the
   // bearer (rulebook: tapping to pay = activating the artifact's ability).

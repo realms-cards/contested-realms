@@ -1,5 +1,6 @@
 import { registerScript } from '../registry'
 import { fireVolleyProjectiles } from '../../../engine/combat'
+import { emitEvent } from '../../../engine/effects'
 
 // ---- X-cost spells (X = mana you choose to spend on resolution) ----
 
@@ -45,6 +46,7 @@ registerScript('Arcane Barrage', {
       if (p.mana < toSpend) return
       if (toSpend > 0) ctx.spendMana(ctx.controller, toSpend)
       ctx.state.flow!.lastX = { player: ctx.controller, name: 'Arcane Barrage', x, turn: ctx.state.turn }
+      emitEvent(ctx.state, 'onXCostPaid', ctx.controller, 'Arcane Barrage', x) // X itself, not the discounted spend
       ctx.ask({ kind: 'chooseOption', title: 'Barrage in which direction?', data: { options: ['n', 's', 'e', 'w'] } }, 'barrage', { x })
     },
     barrage: (ctx, contCtx, dir) => {

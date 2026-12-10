@@ -20,7 +20,7 @@ registerScript('Dodge Roll', {
   },
   conts: {
     roll: (ctx, c, yes) => {
-      if (!yes || !payResponse(ctx, ctx.sourceId)) return
+      if (!yes || !payResponse(ctx, ctx.sourceId, c.targetId as string)) return
       const u = ctx.state.units[c.targetId as string]
       if (!u) return
       // "move to another adjacent location" is a STEP — only offer legal ones (Immobile / walls / entry-bans)

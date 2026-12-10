@@ -20,6 +20,7 @@ registerScript('Twist of Fate', {
     const mine = me.life ?? 0
     const theirs = them.life ?? 0
     ctx.spendMana(ctx.controller, Math.abs(mine - theirs))
+    emitEvent(ctx.state, 'onXCostPaid', ctx.controller, 'Twist of Fate', Math.abs(mine - theirs))
     setExchangedLife(ctx.state, me, theirs)
     setExchangedLife(ctx.state, them, mine)
     pushLog(ctx.state, ctx.controller, `⚖ Fates twist: ${me.name} ${me.life} ⇄ ${them.name} ${them.life}.`)

@@ -21,7 +21,7 @@ registerScript('Cage of Sidrak', {
     for (const id of targets) {
       const u = ctx.state.units[id]
       if (!u) continue
-      ctx.teleport(id, cage.x, cage.y, cage.region ?? 'surface') // a genuine teleport into the Cage
+      ctx.teleport(id, cage.x, cage.y, cage.region) // a genuine teleport into the Cage
       const now = ctx.state.units[id]
       if (!now || now.x !== cage.x || now.y !== cage.y) continue // couldn't be locked in (move-protected / can't enter)
       tapUnit(ctx.state, now)

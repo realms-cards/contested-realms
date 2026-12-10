@@ -1,7 +1,7 @@
 import { registerScript } from '../registry'
 import { getCard } from '../../db'
 import { searchLimit } from '../../../engine/statics'
-import { revealCards } from '../../../engine/effects'
+import { revealCards, emitEvent } from '../../../engine/effects'
 import { shuffleDeck } from '../../../engine/knowledge'
 
 // 'Search your spellbook for different Beasts with a combined mana cost of X or
@@ -22,6 +22,7 @@ registerScript('Assorted Animals', {
       const p = ctx.state.players[ctx.controller]
       if (x <= 0 || p.mana < x) return
       ctx.spendMana(ctx.controller, x)
+      emitEvent(ctx.state, 'onXCostPaid', ctx.controller, 'Assorted Animals', x)
       const window = searchLimit(ctx.state, ctx.controller)
       const pool = window === Infinity ? p.spellbook : p.spellbook.slice(0, window)
       const beasts = [...new Set(pool.map((id) => ctx.state.cards[id].name))].filter((n) => {

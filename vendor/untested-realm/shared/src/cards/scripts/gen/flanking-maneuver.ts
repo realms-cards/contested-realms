@@ -18,7 +18,7 @@ const alliesAt = (state: GameState, at: Sq, me: PlayerId): UnitState[] =>
 function landing(state: GameState, x: number, y: number, region: Region): Region {
   if (!siteAt(state, x, y)) return 'void'
   if (region === 'surface' || region === 'void') return 'surface'
-  return subsurfaceRegion(state, x, y) ?? 'surface'
+  return subsurfaceRegion(state, x, y)! // a sited square always has one
 }
 
 registerScript('Flanking Maneuver', {
@@ -32,7 +32,7 @@ registerScript('Flanking Maneuver', {
   teleportPlacement: (state, targets) => {
     if (!('square' in targets[0]) || !('square' in targets[1])) return null
     const src = targets[0].square, dst = targets[1].square
-    const u = unitsAt(state, src.x, src.y, src.region ?? 'surface').find((x) => x.size === '2x2' || (x.extraSquares?.length ?? 0) > 0)
+    const u = unitsAt(state, src.x, src.y, src.region).find((x) => x.size === '2x2' || (x.extraSquares?.length ?? 0) > 0)
     return u ? { unitId: u.id, dest: { x: dst.x, y: dst.y }, from: { x: src.x, y: src.y } } : null
   },
   onCast: (ctx) => {
@@ -41,7 +41,7 @@ registerScript('Flanking Maneuver', {
     const dx = Math.abs(t1.square.x - t2.square.x)
     const dy = Math.abs(t1.square.y - t2.square.y)
     if (!((dx === 1 && dy === 2) || (dx === 2 && dy === 1))) return ctx.log("That is not a knight's move.")
-    const src: Sq = { x: t1.square.x, y: t1.square.y, region: t1.square.region ?? 'surface' }
+    const src: Sq = { x: t1.square.x, y: t1.square.y, region: t1.square.region ?? ctx.caster!.region }
     const dst: Sq = { x: t2.square.x, y: t2.square.y, region: landing(ctx.state, t2.square.x, t2.square.y, t2.square.region ?? src.region) }
     const allies = alliesAt(ctx.state, src, ctx.controller)
     if (allies.length > 1) {

@@ -9,7 +9,7 @@ registerScript('Swap', {
     // Swap is a TARGETED spell: both targets must lie in the caster's region (rulebook — "a target must
     // be in the same region as the caster"). So only offer minions/artifacts sharing that region; a
     // carried artifact takes its bearer's region.
-    const region = ctx.caster?.region ?? 'surface'
+    const region = ctx.caster!.region
     const artRegion = (a: { carriedBy?: string | null; region: string }) =>
       a.carriedBy ? ctx.state.units[a.carriedBy]?.region ?? a.region : a.region
     const things = [

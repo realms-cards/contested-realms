@@ -76,7 +76,7 @@ function flingCorpse(ctx: EffectAPI, c: Record<string, unknown>, choice: unknown
   tapUnit(ctx.state, bearer)
   tapUnit(ctx.state, helper)
   const power = getCard(ctx.state.cards[dead].name).attack ?? 0
-  for (const u of unitsAt(ctx.state, t.square.x, t.square.y, t.square.region ?? 'surface')) {
+  for (const u of unitsAt(ctx.state, t.square.x, t.square.y, t.square.region ?? bearer.region)) {
     ctx.dealDamage({ unit: u.id }, power)
   }
   pushLog(ctx.state, ctx.controller, `A ${ctx.state.cards[dead].name} sails overhead! (${power} damage)`)

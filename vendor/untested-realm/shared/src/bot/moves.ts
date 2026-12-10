@@ -110,15 +110,19 @@ function promptChoices(prompt: any, state: GameState): any[] {
       for (const n of d.names ?? []) add(n)
       break
     case 'firstSite':
+      for (const id of d.ids ?? []) add(id) // choose one card id (which site to establish)
+      break
     case 'drawDeck':
-      for (const id of d.ids ?? []) add(id) // choose one card id (e.g. which site to establish)
+      // 'spellbook' | 'atlas' — without these no rollout got past a turn-start draw
+      for (const o of d.options ?? []) add(o)
       break
     case 'chooseCards': {
       const pick = d.pick ?? 1
-      const n = (d.cards ?? []).length
+      // only the selectable cards (the rest are shown greyed out — Forgotten Tomb's non-minions)
+      const idx: number[] = Array.isArray(d.selectable) ? d.selectable : (d.cards ?? []).map((_: unknown, i: number) => i)
       if (d.upTo !== false) add([])
-      for (let i = 0; i < n; i++) add([i]) // singletons
-      if (pick > 1 && n) add(Array.from({ length: Math.min(pick, n) }, (_, i) => i)) // the full pick
+      for (const i of idx) add([i]) // singletons
+      if (pick > 1 && idx.length) add(idx.slice(0, pick)) // the full pick
       break
     }
     case 'chooseTargets':

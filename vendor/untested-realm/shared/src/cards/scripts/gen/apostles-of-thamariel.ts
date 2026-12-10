@@ -6,8 +6,6 @@ import { shuffleDeck } from '../../../engine/knowledge'
 // Dhol Chants (tap nearby allies → reveal that many spells → cast one free) is
 // implemented in m36.ts via flow.freeCast.
 
-// 'Genesis → Search your top five spells for a minion to discard. Bottom the rest.'
-// (Forgotten Tomb was implemented with chooseOption in m5 — upgraded UI not needed)
 
 // 'Search your top seven spells. You may summon an Angel from among them, then
 // shuffle. The Angel is banished if the Apostles ever leave the realm.' —

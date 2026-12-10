@@ -5,7 +5,7 @@ import { getCard, findCard, getKeywords, type ParsedKeywords } from '../cards/db
 import { applyGrant, grantsFlag, isStatusMarker, keywordKeyOf, removeKeyword, type KeywordGrant, type KeywordKey, type ModifierKeyword } from './keywords'
 import { getScript, type AbilityDef } from '../cards/scripts/registry'
 import type { GameState, UnitState, Region, PlayerId, AuraState, SiteState, ArtifactState, Thresholds } from './types'
-import { siteAt, siteFlooded, isWaterSite, nearbySquaresW, adjacentSquaresW, orthAdjacentWrapped, occupiedSquares, sitesOf, setGridDisabledCheck, setGridRegionCheck, setGridSiteSilencedCheck } from './grid'
+import { siteAt, siteFlooded, isWaterSite, nearbySquaresW, adjacentSquaresW, orthAdjacentWrapped, occupiedSquares, sharedLocation, sitesOf, setGridDisabledCheck, setGridRegionCheck, setGridSiteSilencedCheck } from './grid'
 
 // ---- affinity ----
 // A player's elemental threshold = everything they have "in play": controlled sites (with all the
@@ -417,7 +417,7 @@ export function protectedFromSites(state: GameState, unit: UnitState): boolean {
 }
 
 /** artifacts hushed by an aura lose their text (Acid Rain) */
-export function artifactSilenced(state: GameState, art: { x: number; y: number; carriedBy?: string | null }): boolean {
+export function artifactSilenced(state: GameState, art: { x: number; y: number; region: Region; carriedBy?: string | null }): boolean {
   const x = art.carriedBy ? state.units[art.carriedBy]?.x ?? art.x : art.x
   const y = art.carriedBy ? state.units[art.carriedBy]?.y ?? art.y : art.y
   for (const r of Object.values(state.auras)) {
@@ -433,7 +433,7 @@ export function artifactSilenced(state: GameState, art: { x: number; y: number; 
  *  uniformly. (Activated artifact abilities are already gated in canActivate. Automatons are UNITS in
  *  state.units, NOT entries in state.artifacts, so a silenced Automaton still moves / attacks / taps for
  *  costs like any silenced minion — this never touches them.) */
-export function artScript(state: GameState, art: { name: string; x: number; y: number; carriedBy?: string | null }): ReturnType<typeof getScript> {
+export function artScript(state: GameState, art: { name: string; x: number; y: number; region: Region; carriedBy?: string | null }): ReturnType<typeof getScript> {
   return artifactSilenced(state, art) ? undefined : getScript(art.name)
 }
 
@@ -802,6 +802,23 @@ export function regionPresentAt(state: GameState, region: Region, x: number, y: 
   if (region === 'underground') return t === 'land'
   if (region === 'underwater') return t === 'water'
   return t !== 'void' // surface exists atop any site (land or water)
+}
+
+/** the region a (non-minion) aura occupies at a square — "Auras occupy the surface of sites and the void"
+ *  (codex, Casting Auras) — so an aura is at a location only when that location is in this region. */
+export function auraRegionAt(state: GameState, x: number, y: number): Region {
+  return terrainAt(state, x, y) === 'void' ? 'void' : 'surface'
+}
+
+/** can an aura (an animated one too) exist in this region? — only the surface of sites and the void (codex) */
+export function auraCanOccupy(region: Region): boolean {
+  return region === 'surface' || region === 'void'
+}
+
+/** the region a cast minion / artifact enters at a summoning (conjuring) location that names none — "By
+ *  default, you must choose the surface of one of your sites" (codex, Casting Minions / Casting Artifacts) */
+export function summonRegion(at: { region?: Region } | null | undefined): Region {
+  return at?.region ?? 'surface'
 }
 
 /**
@@ -1488,7 +1505,8 @@ export function grantedAbilities(state: GameState, unit: UnitState): AbilityDef[
     if (b.counters?.bound && adjacent && (unit.isAvatar || effKeywords(state, unit).spellcaster)) {
       out.push({ key: `bind:release:${b.id}`, label: `Tap → Release ${b.name}`, cost: { tap: true }, effect: freeBoundMinion(b.id, 'bound', 'is released from its bindings') })
     }
-    if (b.counters?.cocooned && sameLoc) {
+    // a multi-square cocoon (a dragged 2x2 / animated aura) is freed from ANY of its locations
+    if (b.counters?.cocooned && (sameLoc || sharedLocation(unit, b))) {
       out.push({ key: `cocoon:free:${b.id}`, label: `Tap → Cut ${b.name} free`, cost: { tap: true }, effect: freeBoundMinion(b.id, 'cocooned', 'is cut free of the cocoon') })
     }
   }

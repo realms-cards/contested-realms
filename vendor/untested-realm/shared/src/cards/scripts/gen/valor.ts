@@ -18,7 +18,7 @@ registerScript('Valor', {
   },
   conts: {
     valor: (ctx, c, yes) => {
-      if (!yes || !payResponse(ctx, ctx.sourceId)) return
+      if (!yes || !payResponse(ctx, ctx.sourceId, c.defenderId as string)) return
       const u = ctx.state.units[c.defenderId as string]
       if (u) {
         ctx.addPower(u.id, 4, 'endOfTurn')

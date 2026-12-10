@@ -104,6 +104,16 @@ export interface SearchConfig {
   /** transposition table: reuse a subtree already searched when a different move ORDER reaches the same
    *  position at the same depth (A-then-B ≡ B-then-A). Exact — see `ttKey`. ON; off only for A/B checks. */
   transpositions?: boolean
+  /** DEEPER SEARCH (0 = off): when the normal turn search was cheap (≤ `deepGate` of `nodeBudget` — a
+   *  turn with few options), search again with every leaf this many of MY turns deeper: the opponent's
+   *  turn is played out (as in the early-game roll-forward), then my next turn is SEARCHED too (beam
+   *  `deepBeamWidth` for `deepBeamDepth` plies, then greedy). That plan is played only if it finishes
+   *  within `deepNodeBudget` and the deadline; otherwise the normal plan stands. */
+  deepTurns: number
+  deepBeamWidth: number
+  deepBeamDepth: number
+  deepGate: number
+  deepNodeBudget: number
   weights: EvalWeights
   /** anti-loop ward (driver-fed): action keys (botActionKey) that already proved score-neutral this
    *  turn. They're excluded from the ROOT of the search + the plan replay, so the bot can't re-pick a
@@ -128,6 +138,11 @@ export const DEFAULT_SEARCH: SearchConfig = {
   oppLookaheadWidth: 3,
   minionCasters: true,
   transpositions: true,
+  deepTurns: 0,
+  deepBeamWidth: 2,
+  deepBeamDepth: 1,
+  deepGate: 0.5,
+  deepNodeBudget: 40000,
   weights: DEFAULT_WEIGHTS,
 }
 
@@ -350,6 +365,10 @@ const CONTS: (Continuation | null)[] = [null, null]
 /** depth of the current search's root (0 for a fresh turn plan; deeper when continuing a cut-off tree). */
 let ROOT_DEPTH = 0
 let ROOT_PICK: { path: string; state: GameState; bonus: number } | null = null
+/** DEEPER SEARCH: a turn-over leaf earlier than this turn searches my next turn too (0 = off). */
+let DEEP_BEFORE = 0
+/** did the last plan come from the deeper search? (debug / stats) */
+let DEEP_USED = false
 
 /** True while `me` is the one to act: my open prompt, or my main phase with no pending prompt. */
 function controlMine(state: GameState, me: PlayerId): boolean {
@@ -595,6 +614,20 @@ function rollForward(state: GameState, me: PlayerId, cfg: SearchConfig, deadline
   return s
 }
 
+/** DEEPER SEARCH leaf: play the opponent's turn out (the roll-forward's model: it develops, casts
+ *  nothing), then SEARCH my next turn with a narrow beam instead of scoring here — plus my Avatar's
+ *  conduct on the turn just ended, which evaluate no longer sees. null → the modelled turn didn't hand
+ *  control back (out of time / nodes), so the caller scores the normal leaf. */
+function deepLeaf(state: GameState, me: PlayerId, cfg: SearchConfig, deadline: number, depth: number, drawBonus: number, path: string): SubResult | null {
+  const s = clone(state)
+  greedyTurn(s, me, cfg, deadline)
+  if (s.winner !== null || s.phase === 'over') return { val: evaluate(s, me, cfg.weights) + drawBonus, plan: { kind: 'end' } }
+  if (!controlMine(s, me)) return null
+  const next = { ...cfg, beamWidth: cfg.deepBeamWidth, beamDepth: depth + 1 + cfg.deepBeamDepth, maxPlanDepth: depth + 1 + cfg.maxPlanDepth }
+  const sub = search(s, me, next, deadline, depth + 1, drawBonus, `${path}|T`)
+  return { val: sub.val + avatarConduct(state, me, cfg.weights), plan: { kind: 'end' } }
+}
+
 /**
  * The adversarial turn search. Returns the minimax value of `state` (from my POV) together with the
  * contingency plan tree that realises it. `drawBonus` is the flat draw value accumulated along this
@@ -633,6 +666,10 @@ function searchNode(state: GameState, me: PlayerId, cfg: SearchConfig, deadline:
   //     — plus my Avatar's conduct on the turn just ended when the roll went past it (early game: several
   //     turns ahead), where evaluate judges a later, played-out turn of mine instead
   if (!controlMine(state, me) && !oppMustAnswer(state, me)) {
+    if (state.turn < DEEP_BEFORE) {
+      const deep = deepLeaf(state, me, cfg, deadline, depth, drawBonus, path)
+      if (deep) return deep
+    }
     const rolled = rollForward(state, me, cfg, deadline)
     const conduct = lastOwnTurn(rolled, me) === lastOwnTurn(state, me) ? 0 : avatarConduct(state, me, w)
     return { val: evaluate(rolled, me, w) + conduct + drawBonus, plan: { kind: 'end' } }
@@ -914,12 +951,20 @@ export function searchBotAction(state: GameState, me: PlayerId, cfg: SearchConfi
   // OFF by default — the search's own behaviour (mostly drawing spells) is fine for aggressive decks like
   // the Interrogator. Flip cfg.proceduralDraws to compare.
   const p0 = state.prompts[0]
+  // a prompt that names the computer's answer (data.botChoice — Legion of Gall raids the opponent) skips the
+  // search: the eval can't tell the options apart, so it would just take the first
+  if (p0 && actingSeatFor(state, p0.player) === me && p0.data?.botChoice !== undefined && ((p0.data as any).options ?? []).includes(p0.data.botChoice)) {
+    return { t: 'prompt', promptId: p0.id, choice: p0.data.botChoice }
+  }
   if (cfg.proceduralDraws && p0 && p0.kind === 'drawDeck' && actingSeatFor(state, p0.player) === me) return botAction(view(), me)
   // Guarantee mana development: on the bot's 3rd turn with no site drawn yet, force an atlas draw
   // (overriding the search's usual preference for spells). See forceAtlasDraw.
   if (p0 && p0.kind === 'drawDeck' && actingSeatFor(state, p0.player) === me && forceAtlasDraw(state, me)) {
     return { t: 'prompt', promptId: p0.id, choice: 'atlas' }
   }
+  // the real draw choice stays with the procedural policy, as it always has (the search only plans
+  // draws inside its rollouts: a spell it can't see is worth no more there than a flat draw bonus)
+  if (p0 && p0.kind === 'drawDeck' && actingSeatFor(state, p0.player) === me) return botAction(view(), me, cfg.banned)
   // Hardcoded turn-2 opening: plant a held site directly in front of the avatar before searching.
   if (!p0 && state.activePlayer === me) {
     const front = playSiteInFront(state, me)
@@ -952,13 +997,30 @@ export function searchBotAction(state: GameState, me: PlayerId, cfg: SearchConfi
   ROOT_DEPTH = cont ? cont.depth : 0
   // search on the fair copy (hidden information); the chosen action is applied to the REAL state by the
   // caller, and replay re-validates against it.
-  const { plan } = cont
+  DEEP_BEFORE = 0
+  DEEP_USED = false
+  let { plan } = cont
     ? search(clone(cont.state), me, cfg, deadline, cont.depth, cont.bonus, cont.path)
     : search(view(), me, cfg, deadline, 0)
+  // a cheap turn (few options) → search it again with my next turn searched too; keep the normal plan
+  // unless the deeper one finishes (a cut-off deep tree would be judged on half-searched next turns)
+  const shallowNodes = NODES
+  if (!cont && cfg.deepTurns > 0 && !TIMED_OUT && NODES <= cfg.nodeBudget * cfg.deepGate && Date.now() < deadline) {
+    const shallow = { plan, tree: TREE, tt: TT, pick: ROOT_PICK }
+    NODES = 0; ROOT_PICK = null
+    TREES[me] = TREE = new Map(); TTS[me] = TT = new Map()
+    DEEP_BEFORE = state.turn + 1 + 2 * cfg.deepTurns
+    const deep = search(view(), me, { ...cfg, nodeBudget: cfg.deepNodeBudget }, deadline, 0)
+    DEEP_BEFORE = 0
+    if (TIMED_OUT) {
+      plan = shallow.plan; ROOT_PICK = shallow.pick; TIMED_OUT = false
+      TREES[me] = TREE = shallow.tree; TTS[me] = TT = shallow.tt
+    } else { plan = deep.plan; DEEP_USED = true }
+  }
   PLAN = plan; PLAN_SEAT = me; PLAN_TURN = state.turn; PLAN_KNOWN = new Set(state.players[me].hand)
   if (typeof process !== 'undefined' && process.env.SEARCH_DEBUG) {
     // eslint-disable-next-line no-console
-    console.error(`t${state.turn} plan depth=${planDepth(plan)} nodes=${NODES} took=${Date.now() - start}ms budget=${cfg.timeBudgetMs} timedOut=${TIMED_OUT}${cont ? ` continued=d${cont.depth}${cont.answered ? '+answer' : ''}` : ''} cached=${TREE.size} tt=${TT.size}/${TT_HITS}hits`)
+    console.error(`t${state.turn} plan depth=${planDepth(plan)} nodes=${shallowNodes}${cfg.deepTurns > 0 && !cont ? ` deep=${DEEP_USED ? `used/${NODES}` : shallowNodes > cfg.nodeBudget * cfg.deepGate ? 'gated' : `cut/${NODES}`}` : ''} took=${Date.now() - start}ms budget=${cfg.timeBudgetMs} timedOut=${TIMED_OUT}${cont ? ` continued=d${cont.depth}${cont.answered ? '+answer' : ''}` : ''} cached=${TREE.size} tt=${TT.size}/${TT_HITS}hits`)
   }
   const a = advancePlan(state, me)
   // a partial (timed-out) tree isn't trustworthy past its first action — play that move, then drop the
@@ -1028,8 +1090,8 @@ function planDepth(p: PlanNode): number {
 export const searchBotNeedsToAct = botNeedsToAct
 
 /** the last planning search's counters + plan (tests / A-B checks). */
-export function lastSearchStats(): { nodes: number; ttHits: number; ttSize: number; timedOut: boolean; plan: PlanNode | null } {
-  return { nodes: NODES, ttHits: TT_HITS, ttSize: TT.size, timedOut: TIMED_OUT, plan: PLAN }
+export function lastSearchStats(): { nodes: number; ttHits: number; ttSize: number; timedOut: boolean; deep: boolean; plan: PlanNode | null } {
+  return { nodes: NODES, ttHits: TT_HITS, ttSize: TT.size, timedOut: TIMED_OUT, deep: DEEP_USED, plan: PLAN }
 }
 
 /** forget every cached plan / tree / continuation, so the next call plans from scratch (tests / A-B checks). */

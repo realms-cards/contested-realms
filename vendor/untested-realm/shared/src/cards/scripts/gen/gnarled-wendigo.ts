@@ -1,5 +1,6 @@
 import { registerScript } from '../registry'
 import { unitsAt } from '../../../engine/grid'
+import { summonRegion } from '../../../engine/statics'
 import type { GameState, PlayerId, Region } from '../../../engine/types'
 
 // 'This costs (2) less to cast for each minion you sacrifice at its summoning location.'
@@ -7,7 +8,7 @@ import type { GameState, PlayerId, Region } from '../../../engine/types'
 // none included) and the engine kills them with the mana payment, before the Wendigo enters — never a
 // Genesis, so it still happens when the Wendigo enters disabled or silenced (castSacrificeCandidates).
 function meals(state: GameState, player: PlayerId, at: { x: number; y: number; region?: Region }): string[] {
-  return unitsAt(state, at.x, at.y, at.region ?? 'surface').filter((u) => u.controller === player && !u.isAvatar).map((u) => u.id)
+  return unitsAt(state, at.x, at.y, summonRegion(at)).filter((u) => u.controller === player && !u.isAvatar).map((u) => u.id)
 }
 
 registerScript('Gnarled Wendigo', {

@@ -1,6 +1,7 @@
 import { registerScript } from '../registry'
 import { pushLog, toCemetery } from '../../../engine/effects'
 import { siteAt } from '../../../engine/grid'
+import { auraRegionAt } from '../../../engine/statics'
 
 // 'Minions occupying affected sites lose Airborne and are Immobile. Lasts 3 of
 //  your turns.'
@@ -11,11 +12,11 @@ registerScript('Entangle Terrain', {
   },
   removesKeywords: (state, selfId, unit) => {
     const aura = state.auras[selfId]
-    if (!aura || unit.isAvatar || unit.region !== 'surface') return []
+    if (!aura || unit.isAvatar || unit.region !== auraRegionAt(state, unit.x, unit.y)) return []
     return aura.squares.some((s) => s.x === unit.x && s.y === unit.y && siteAt(state, s.x, s.y)) ? ['airborne'] : []
   },
   auraGrantsKeywords: (state, aura, unit) => {
-    if (unit.isAvatar || unit.region !== 'surface') return []
+    if (unit.isAvatar || unit.region !== auraRegionAt(state, unit.x, unit.y)) return []
     return aura.squares.some((s) => s.x === unit.x && s.y === unit.y && siteAt(state, s.x, s.y)) ? ['immobile'] : []
   },
   startOfTurn: (ctx) => {

@@ -2,8 +2,8 @@ import { getCard, cardSupport, getKeywords, spiritCastName } from '../cards/db'
 import { getScript, type CardScript, type TargetRef, type TargetSpec } from '../cards/scripts/registry'
 import type { GameState, PlayerId, Region, Thresholds, UnitState } from './types'
 import { occupiedLocations, adjacentSquares, adjacentSquaresW, avatarOf, chebyshev, chebyshevW, orthAdjacentWrapped, nearbySquares, nearbySquaresW, siteAt, siteFlooded, sitesOf, inBounds, unitsAt, occupies, occupiedSquares, GRID_W, GRID_H, edgesConnected, aura2x2Squares } from './grid'
-import { protectedFromSource, sourceKindOfName, newId, pushLog, makeCtx, checkStateBased, killUnit, opponent, emitUnitEnters, giveEntryLances, directionReach, emitEvent, isMagicProtected, loseLife, checkWard, pushPrompt, registerCont, runCont, toCemetery, bumpManaSpent, beginAreaReveal, recordAffectedSites, snapshotRealm, recordTouchedSites, sealSpellReveal, setActionCredit, restoreActionCredit, firesGenesisOnEntry, recordManaGain, deferTurnStep, settleEntering, runDamageEvent, notifySilencerEntered, notifySiteInterference, applyFlood } from './effects'
-import { abilitiesOff, sanctuaryShields, affinity, effKeywords, isDisabled, disabledByEffect, canExistIn, siteSilenced, siteDisabledByArtifact, artifactSilenced, artScript, zoneAccessToll, isArtifactUnit, isEvilUnit, isEvilUnitIntrinsic, isEvilCardName, isEvilCardNameFor, cardSubtypesFor, collectionBanned, payZoneToll, takeFromCollection, carriedInside, isBlanked, isCarriableArtifact, terrainAt, isVoidAt, artifactController, grantedAbilities, strandedSites } from './statics'
+import { protectedFromSource, sourceKindOfName, newId, pushLog, makeCtx, checkStateBased, killUnit, opponent, emitUnitEnters, giveEntryLances, directionReach, emitEvent, isMagicProtected, loseLife, checkWard, pushPrompt, registerCont, runCont, toCemetery, bumpManaSpent, beginAreaReveal, recordAffectedSites, snapshotRealm, recordTouchedSites, sealSpellReveal, setActionCredit, restoreActionCredit, firesGenesisOnEntry, deathPending, recordManaGain, deferTurnStep, settleEntering, runDamageEvent, notifySilencerEntered, notifySiteInterference, applyFlood } from './effects'
+import { abilitiesOff, sanctuaryShields, affinity, effKeywords, isDisabled, disabledByEffect, canExistIn, siteSilenced, siteDisabledByArtifact, artifactSilenced, artScript, zoneAccessToll, isArtifactUnit, isEvilUnit, isEvilUnitIntrinsic, isEvilCardName, isEvilCardNameFor, cardSubtypesFor, collectionBanned, payZoneToll, takeFromCollection, carriedInside, isBlanked, isCarriableArtifact, summonRegion, auraRegionAt, terrainAt, isVoidAt, artifactController, grantedAbilities, strandedSites } from './statics'
 import { siteEntryAllowed } from './movement'
 import { applyGrant } from './keywords'
 import { TRAP_DISGUISE, trapElementOf } from './traps'
@@ -327,6 +327,35 @@ export function effectiveCost(
   return Math.max(0, cost)
 }
 
+/** Pay a spell's final cost: life under Blood Mana, else mana. Returns an error (nothing paid) or null.
+ *  Shared by castSpell and the casts an ability makes outside it (Deathspeaker's echo). */
+export function payCastCost(state: GameState, player: PlayerId, cost: number): string | null {
+  const p = state.players[player]
+  if (state.flow?.bloodMana?.[player]) {
+    // Blood Mana: this spell costs life instead of mana
+    if ((avatarOf(state, player).life ?? 0) < cost) return `Not enough life (${cost}).`
+    delete state.flow.bloodMana[player]
+    loseLife(state, player, cost)
+    return null
+  }
+  if (p.mana < cost) return `Not enough mana (${p.mana}/${cost}).`
+  p.mana -= cost
+  bumpManaSpent(state, player, cost)
+  return null
+}
+
+/** one-shot discounts (Four Waters of Paradise, Merlin's Tower…) are spent by the first matching cast */
+export function consumeSpellDiscount(state: GameState, player: PlayerId, castName: string, at: { x: number; y: number } | undefined, casterId: string | undefined): void {
+  if (!state.flow?.spellDiscounts?.length) return
+  const idx = state.flow.spellDiscounts.findIndex((d: any) => spellDiscountMatches(state, d, player, castName, at, false, casterId))
+  if (idx < 0) return
+  const consumed = state.flow.spellDiscounts[idx]
+  state.flow.spellDiscounts.splice(idx, 1)
+  // An X-cost spell (Arcane Barrage) pays X as mana during resolution; its printed cost is 0, so the
+  // discount reduced nothing. Carry it to the spell to subtract from X ("3 less", free if X<=3).
+  if (getScript(castName)?.xCostSpell) state.flow.xCostDiscount = { amount: consumed.amount, player }
+}
+
 /** cards in hand cast as a DIFFERENT spell (Avatar of Fire: fire sites are also Fireballs) */
 export function spellMorphName(state: GameState, player: PlayerId, cardName: string): string | null {
   const av = avatarOf(state, player)
@@ -384,7 +413,7 @@ export function resolveCaster(state: GameState, casterId: string, player: Player
     return {
       id: art.id, cardId: art.cardId, name: art.name,
       owner: state.cards[art.cardId]?.owner ?? player, controller: controller ?? player,
-      isAvatar: false, x: art.x, y: art.y, region: art.region ?? 'surface',
+      isAvatar: false, x: art.x, y: art.y, region: art.region,
       tapped: false, damage: 0, enteredTurn: -1, modifiers: [], carrying: [], carryingUnits: [], usedThisTurn: {},
     }
   }
@@ -663,7 +692,7 @@ export const SELF_TARGET = 'u:self' // parses as a unit ref (wire targets are id
 function withSelfProbe<T>(state: GameState, player: PlayerId, cardName: string, at: { x: number; y: number; region?: Region }, fn: () => T): T {
   const probe: UnitState = {
     id: SELF_TARGET, cardId: '', name: cardName, owner: player, controller: player, isAvatar: false,
-    x: at.x, y: at.y, region: at.region ?? 'surface', tapped: false, damage: 0, enteredTurn: state.turn,
+    x: at.x, y: at.y, region: summonRegion(at), tapped: false, damage: 0, enteredTurn: state.turn,
     modifiers: [], carrying: [], carryingUnits: [], usedThisTurn: {},
   }
   state.units[SELF_TARGET] = probe
@@ -677,7 +706,7 @@ export function genesisSelfTargetOk(
 ): boolean {
   const spec = getScript(cardName)?.genesisTargets?.[specIndex]
   if (!spec || getCard(cardName).type !== 'Minion') return false
-  const anchor = { ...avatarOf(state, player), x: at.x, y: at.y, region: at.region ?? 'surface' }
+  const anchor = { ...avatarOf(state, player), x: at.x, y: at.y, region: summonRegion(at) }
   return withSelfProbe(state, player, cardName, at, () => validateTarget(state, spec, { unit: SELF_TARGET }, anchor, player, [...picked, { unit: SELF_TARGET }]) === null)
 }
 
@@ -941,11 +970,14 @@ function validateTargetCore(
       if (source && protectedFromSource(state, unit, sourceKindOfName(source))) return `${unit.name} is protected from ${source}.`
     }
     if (spec.where && spec.where !== 'anywhere') {
-      if (!inReach(state, spec.where, anchors, unit.x, unit.y)) return `Target must be ${spec.where}.`
+      // measured to EVERY square the target occupies: an oversized / multi-square body (a 2x2, an
+      // animated aura or wall) is adjacent/nearby anything adjacent/nearby any of its parts
+      const parts = occupiedLocations(unit).filter((p) => inReach(state, spec.where!, anchors, p.x, p.y))
+      if (!parts.length) return `Target must be ${spec.where}.`
       // a here/nearby/adjacent UNIT target is region-locked to a real-UNIT source's region (a card
       // that reaches across regions says so and targets imperatively, e.g. Lacuna Entity). A SITE /
       // positional pseudo-caster (not in state.units) still reaches sub-surface targets.
-      if (state.units[caster.id] && unit.region !== caster.region) return 'Target must be in the same region.'
+      if (state.units[caster.id] && !parts.some((p) => p.region === caster.region)) return 'Target must be in the same region.'
     }
     if (spec.filter && !spec.filter(state, unit, caster)) return 'Not a legal target.'
     return null
@@ -1119,7 +1151,7 @@ function summonCastMinion(
     isAvatar: false,
     x: at.x,
     y: at.y,
-    region: at.region ?? 'surface',
+    region: summonRegion(at),
     tapped: false,
     damage: 0,
     enteredTurn: state.turn,
@@ -1168,8 +1200,9 @@ function summonCastMinion(
     // fires no Genesis. Shared predicate with the effect-summon path (a Slumbering Giantess summoned
     // already-disabled must never add her own "fall asleep" whichever way she enters).
     // Codex, Storyline: a Genesis whose minion has already left the realm (an entry trigger killed or
-    // removed it) is ignored — the effect-summon path checks the same (`survived`)
-    if (script?.genesis && state.units[unitId] && firesGenesisOnEntry(state, unit)) {
+    // removed it) is ignored — the effect-summon path checks the same (`survived`). So is one whose
+    // minion was KILLED there and only lingers while its Deathrite resolves (deathPending).
+    if (script?.genesis && state.units[unitId] && !deathPending(state, unitId) && firesGenesisOnEntry(state, unit)) {
       // a "this minion itself" pick (SELF_TARGET) now names the real unit
       const own = targets.map((t) => ('unit' in t && t.unit === SELF_TARGET ? { unit: unitId } : t))
       script.genesis(makeCtx(state, unitId, player, own, at, extra))
@@ -1266,7 +1299,7 @@ function resolveArtifactCast(state: GameState, cardId: string, castName: string,
   state.artifacts[artId] = {
     id: artId, cardId, name: card.name, conjuredBy: player,
     x: holder ? holder.x : at!.x, y: holder ? holder.y : at!.y,
-    region: holder ? holder.region : at?.region ?? 'surface', carriedBy: holder ? holder.id : null, tapped: false,
+    region: holder ? holder.region : summonRegion(at), carriedBy: holder ? holder.id : null, tapped: false,
   }
   if (holder) holder.carrying.push(artId)
   // "provides" artifacts grant their mana on entry too (Cores FAQ)
@@ -1319,7 +1352,7 @@ function resolveAuraCast(state: GameState, cardId: string, castName: string, pla
       const s = siteAt(state, sq.x, sq.y)
       if (s && !s.isRubble && s.controller !== null) {
         state.players[s.controller].mana += auraMana
-        recordManaGain(state, sq.x, sq.y, 'surface', auraMana)
+        recordManaGain(state, sq.x, sq.y, auraRegionAt(state, sq.x, sq.y), auraMana)
       }
     }
   }
@@ -1353,7 +1386,7 @@ registerCont('cast:region', (state, ctx: { casterId?: string }, choice) => {
   const pc = state.flow?.pendingCast as any
   if (!pc) return
   const offered = siteCastRegions(state, ctx.casterId ?? pc.casterId)
-  pc.extra = { ...(pc.extra ?? {}), castRegion: offered.includes(choice) ? choice : 'surface' }
+  pc.extra = { ...(pc.extra ?? {}), castRegion: offered.includes(choice) ? choice : offered[0] }
 })
 
 // An oversized caster picked which of its squares to fire from → stamp it onto the parked cast.
@@ -1412,7 +1445,7 @@ export function castSpell(
   // (Gargantula drags an adjacent minion to its own square). Validate those against a
   // pseudo-caster placed at `at`. Magic spells keep the real caster as the anchor.
   const targetAnchor: UnitState =
-    def.type === 'Magic' || !at ? caster : { ...caster, x: at.x, y: at.y, region: at.region ?? 'surface' } // lands where summonCastMinion puts it
+    def.type === 'Magic' || !at ? caster : { ...caster, x: at.x, y: at.y, region: summonRegion(at) } // lands where summonCastMinion puts it
   const pick: TargetPick = { script, specs, caster: targetAnchor, player, magic: def.type === 'Magic', source: castName }
   let ti = 0
   for (let si = 0; si < specs.length; si++) {
@@ -1534,33 +1567,15 @@ export function castSpell(
   // Occult Control tolls cemetery casts
   const cemToll = !p.hand.includes(cardId) && p.cemetery.includes(cardId) ? zoneAccessToll(state) : 0
   const finalCost = effectiveCost(state, player, castName, caster, at, cardId, sacCands ? { ...extra, sacrifice } : extra) + cemToll
-  if (state.flow?.bloodMana?.[player]) {
-    // Blood Mana: this spell costs life instead of mana
-    if ((avatarOf(state, player).life ?? 0) < finalCost) return `Not enough life (${finalCost}).`
-    delete state.flow.bloodMana[player]
-    loseLife(state, player, finalCost)
-  } else {
-    if (p.mana < finalCost) return `Not enough mana (${p.mana}/${finalCost}).`
-    p.mana -= finalCost
-    bumpManaSpent(state, player, finalCost)
-  }
+  const payErr = payCastCost(state, player, finalCost)
+  if (payErr) return payErr
   for (const id of sacrifice) {
     const u = state.units[id]
     if (!u) continue
     pushLog(state, player, `${u.name} is sacrificed to cast ${castName}.`)
     killUnit(state, id)
   }
-  // one-shot discounts are spent by the first matching cast
-  if (state.flow?.spellDiscounts?.length) {
-    const idx = state.flow.spellDiscounts.findIndex((d: any) => spellDiscountMatches(state, d, player, castName, at ?? undefined, false, caster?.id))
-    if (idx >= 0) {
-      const consumed = state.flow.spellDiscounts[idx]
-      state.flow.spellDiscounts.splice(idx, 1)
-      // An X-cost spell (Arcane Barrage) pays X as mana during resolution; its printed cost is 0, so the
-      // discount above reduced nothing. Carry it to the spell to subtract from X ("3 less", free if X<=3).
-      if (getScript(castName)?.xCostSpell) state.flow.xCostDiscount = { amount: consumed.amount, player }
-    }
-  }
+  consumeSpellDiscount(state, player, castName, at ?? undefined, caster?.id)
   // spent threshold credits
   if (state.flow?.noThresholdCards?.includes(cardId)) {
     state.flow.noThresholdCards = state.flow.noThresholdCards.filter((id: string) => id !== cardId)
@@ -1731,7 +1746,7 @@ export function validateSummonAt(state: GameState, player: PlayerId, cardName: s
   const def = getCard(cardName)
   // spread: summonsGainKeywords mutates kw below, so it must be a private copy
   const kw = { ...getKeywords(def.name) }
-  const region = at.region ?? 'surface'
+  const region = summonRegion(at)
   // oversized: `at` is the 2x2 anchor; every square needs a site, one of them yours
   if (getScript(cardName)?.oversized) {
     if (region !== 'surface') return 'Oversized minions occupy the surface.'
@@ -2373,10 +2388,58 @@ registerCont('effectcast:gtarget', (state, ctx: { cardId: string }, choice) => {
 })
 registerCont('effectcast:gsqtarget', (state, ctx: { cardId: string; regions?: Record<string, Region> }, choice) => {
   const pc = pcMap(state)[ctx.cardId]; if (!pc) return
-  if (isSquare(choice)) pc.targets.push(`sq:${choice.x},${choice.y},${ctx.regions?.[`${choice.x},${choice.y}`] ?? pc.summonAt?.region ?? 'surface'}`)
+  if (isSquare(choice)) pc.targets.push(`sq:${choice.x},${choice.y},${ctx.regions?.[`${choice.x},${choice.y}`] ?? summonRegion(pc.summonAt)}`)
   advanceMinionGenesisTargets(state, ctx.cardId)
 })
-registerCont('effectcast:place', (state, ctx: { cardId: string }, choice) => {
+
+/** The Geistwood's echo (killUnit runs it via the 'geistwood:echo' cont): fire a dying unit's Genesis as
+ *  its Deathrite. A Genesis that declares `genesisTargets` picks them NOW — one spec at a time, from the
+ *  same legal set a cast offers, measured from the dying unit (still in the realm while its rites resolve)
+ *  — instead of firing blind with no targets (Vile Imp's "deal 2 to target adjacent unit"). A prompt keeps
+ *  the death parked (killUnit's async path) until the echo resolves. */
+function echoGenesisAsDeathrite(state: GameState, unitId: string, player: PlayerId, picked: TargetRef[]): void {
+  const self = state.units[unitId]
+  const script = self ? getScript(self.name) : null
+  if (!self || !script?.genesis) return
+  const specs = script.genesisTargets ?? []
+  const idx = specIndexForPick(specs, picked.length)
+  const fire = () => script.genesis!(makeCtx(state, unitId, player, picked, { x: self.x, y: self.y, region: self.region }))
+  if (idx < 0) return fire()
+  const spec = specs[idx]
+  // the dying unit itself isn't offered: a cast never targets its own not-yet-entered minion either
+  const legal = legalTargetsFor(state, { script, specs, caster: self, player, source: self.name }, picked, { specIndex: idx, squareRegions: [self.region] })
+    .filter((r) => !('unit' in r && r.unit === unitId))
+  if (!legal.length) return fire() // nothing legal: the Genesis does as much as it can
+  const title = `${self.name} (The Geistwood) — ${spec.label ?? (spec.what === 'square' ? 'target location' : 'choose a target')}`
+  if (spec.what === 'square') {
+    const squares = legal.flatMap((r) => ('square' in r ? [{ x: r.square.x, y: r.square.y }] : []))
+    pushPrompt(state, { player, kind: 'chooseSquare', title, data: { squares, optional: !!spec.upTo }, cont: 'geistwood:square', ctx: { unitId, player, picked, region: self.region } })
+    return
+  }
+  pushPrompt(state, {
+    player, kind: 'chooseTargets', title,
+    data: { candidates: legal.map(targetRefId), count: 1, upTo: !!spec.upTo, kind: spec.what === 'site' ? 'site' : 'unit', notTargeted: !spec.targeted || undefined },
+    cont: 'geistwood:target', ctx: { unitId, player, picked, legal },
+  })
+}
+registerCont('geistwood:echo', (state, c: { unitId: string; player: PlayerId; picked: TargetRef[] }) => echoGenesisAsDeathrite(state, c.unitId, c.player, c.picked))
+registerCont('geistwood:target', (state, c: { unitId: string; player: PlayerId; picked: TargetRef[]; legal: TargetRef[] }, choice) => {
+  const id = Array.isArray(choice) ? choice[0] : choice
+  const ref = c.legal.find((r) => targetRefId(r) === id)
+  const self = state.units[c.unitId]
+  if (!self) return
+  // skipped an optional pick (or its ward broke): fire with what was chosen
+  if (!ref) { getScript(self.name)?.genesis?.(makeCtx(state, c.unitId, c.player, c.picked, { x: self.x, y: self.y, region: self.region })); return }
+  echoGenesisAsDeathrite(state, c.unitId, c.player, [...c.picked, ref])
+})
+registerCont('geistwood:square', (state, c: { unitId: string; player: PlayerId; picked: TargetRef[]; region: Region }, choice) => {
+  const sq = choice as { x: number; y: number } | null
+  const self = state.units[c.unitId]
+  if (!self) return
+  if (!isSquare(sq)) { getScript(self.name)?.genesis?.(makeCtx(state, c.unitId, c.player, c.picked, { x: self.x, y: self.y, region: self.region })); return }
+  echoGenesisAsDeathrite(state, c.unitId, c.player, [...c.picked, { square: { x: sq.x, y: sq.y, region: c.region } }])
+})
+registerCont('effectcast:place',(state, ctx: { cardId: string }, choice) => {
   if (!isSquare(choice)) return fizzleEffectCast(state, ctx.cardId)
   finishEffectCast(state, ctx.cardId, { x: choice.x, y: choice.y, region: 'surface' }, [])
 })

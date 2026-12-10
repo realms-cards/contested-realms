@@ -8,7 +8,7 @@ import { cloneState } from './clone'
 import type { GameState, PlayerId, Region, UnitState, SiteState, AuraState, Prompt, DeckName } from './types'
 import { isLocation } from './action-shape'
 import { avatarOf, siteAt, unitsAt, edgesConnected, aura2x2Squares, occupiedSquares, inBounds, GRID_W, GRID_H, squareLabel, nearbySquaresW, orthAdjacentWrapped } from './grid'
-import { abilitiesOff, affinity, effAttack, effDefence, effKeywords, canExistIn, hasRegionKeyword, siteSilenced, siteDisabled, artifactSilenced, artScript, isEvilUnit, isEvilUnitIntrinsic, isDisabled, isUnmodifiable, cantHaveMark, silenceImmune, footprintAllTerrain, terrainAt, buildStaticGrantIndex, isVoidAt, protectedFromSites, artifactController, artifactActor, protectedFromNonUnits, notePermafrostHolds, notePermafrostHold, pruneHibernalFreezes } from './statics'
+import { abilitiesOff, affinity, effAttack, effDefence, effKeywords, canExistIn, hasRegionKeyword, siteSilenced, siteDisabled, artifactSilenced, artScript, isEvilUnit, isEvilUnitIntrinsic, isDisabled, isUnmodifiable, summonRegion, auraCanOccupy, cantHaveMark, silenceImmune, footprintAllTerrain, terrainAt, buildStaticGrantIndex, isVoidAt, protectedFromSites, artifactController, artifactActor, protectedFromNonUnits, notePermafrostHolds, notePermafrostHold, pruneHibernalFreezes } from './statics'
 import { siteEntryAllowed, multiSquareDestSquares, oversizedTeleportPlacements } from './movement' // runtime-only use (teleport closure); import cycle is safe
 import { awardAchievement } from './achievements.catalog' // types-only module → no cycle
 import { noteAddedToEnd, noteSeenAtEnd, carryKnownTopIntoHand } from './knowledge'
@@ -993,9 +993,12 @@ export function promptAnswerProblem(prompt: Prompt, choice: any): string | null 
       if (!Array.isArray(d.cards)) return null
       if (!Array.isArray(choice) || choice.some((i) => !Number.isInteger(i) || i < 0 || i >= d.cards.length)) return bad
       if (new Set(choice).size !== choice.length) return 'Each card can only be picked once.'
+      // `selectable` (indices): the other cards are only shown, greyed out (Forgotten Tomb's non-minions)
+      if (prompt.kind === 'chooseCards' && Array.isArray(d.selectable) && choice.some((i) => !d.selectable.includes(i))) return bad
       if (prompt.kind === 'chooseCards' && typeof d.pick === 'number' && choice.length > d.pick) return `Choose at most ${d.pick}.`
       // a forced pick (upTo: false) must take exactly that many — an empty Confirm can't dodge a cost (Craterize)
-      if (prompt.kind === 'chooseCards' && d.upTo === false && typeof d.pick === 'number' && choice.length < Math.min(d.pick, d.cards.length)) return `Choose ${d.pick}.`
+      const pickable = Array.isArray(d.selectable) ? d.selectable.length : d.cards.length
+      if (prompt.kind === 'chooseCards' && d.upTo === false && typeof d.pick === 'number' && choice.length < Math.min(d.pick, pickable)) return `Choose ${d.pick}.`
       return null
     }
     default:
@@ -1044,7 +1047,7 @@ export function resolvePrompt(state: GameState, promptId: string, player: Player
       if (!fn) { err = `No continuation ${prompt.cont}`; return }
       // __meta keeps magic-spell name routing and damage attribution alive
       // across chained prompts (Earthquake's swap loop, Ghostfire...)
-      const ctx = makeCtx(state, prompt.ctx.sourceId ?? '', prompt.ctx.controller, prompt.ctx.targets ?? [], prompt.ctx.at, prompt.ctx.extra, prompt.ctx.__meta, cardName)
+      const ctx = makeCtx(state, prompt.ctx.sourceId ?? '', prompt.ctx.controller, prompt.ctx.targets ?? [], prompt.ctx.at, prompt.ctx.extra, prompt.ctx.__meta, cardName, prompt.ctx.__route)
       // Codex: a Ward breaks when its bearer is TARGETED by an opponent's spell or ability. A
       // triggered/activated ability that picks its object through a chooseTargets prompt (Tooth
       // Faeries' start-of-turn tap, and every similar effect) is such targeting: an enemy warded
@@ -2361,7 +2364,7 @@ export function killUnit(state: GameState, unitId: string): void {
       )
       if (haunted) {
         pushLog(state, unit.controller, `The Geistwood echoes ${unit.name}'s genesis as it dies.`)
-        script.genesis(makeCtx(state, unit.id, unit.controller, []))
+        runCont(state, 'geistwood:echo', { unitId: unit.id, player: unit.controller, picked: [] }) // casting.ts: picks its targets first
         if (!state.units[unitId]) { afterDeath(state, death.snap!, death); return }
       }
     }
@@ -2502,7 +2505,7 @@ export function completeDeferredDeaths(state: GameState): void {
 }
 
 /** notify every scripted card in play about a game event */
-type EventHook = 'onAnyDeath' | 'onSiteAttackedSuccessfully' | 'onUnitEnters' | 'onSpellCast' | 'onUnitEntersSquare' | 'onCardDrawn' | 'onUnitTapped' | 'onAllyStrikesAvatar' | 'onSitePlayed' | 'onUnitAttacked' | 'onUnitKilled' | 'onSiteDamaged' | 'onUnitDamaged' | 'onLifeLost' | 'onDeathsDoor' | 'onAllyDefends' | 'onDrowned'
+type EventHook = 'onAnyDeath' | 'onSiteAttackedSuccessfully' | 'onUnitEnters' | 'onSpellCast' | 'onXCostPaid' | 'onUnitEntersSquare' | 'onCardDrawn' | 'onUnitTapped' | 'onAllyStrikesAvatar' | 'onSitePlayed' | 'onUnitAttacked' | 'onUnitKilled' | 'onSiteDamaged' | 'onUnitDamaged' | 'onLifeLost' | 'onDeathsDoor' | 'onAllyDefends' | 'onDrowned'
 
 export function emitEvent(state: GameState, hook: EventHook, ...args: any[]): void {
   emitEventWhere(state, undefined, hook, ...args)
@@ -2998,7 +3001,7 @@ export function summonBlockedAt(state: GameState, at: { x: number; y: number; re
     const block = getScript(s.name)?.blockSummon
     if (block && !siteSilenced(state, s) && block(state, s, at)) return true
   }
-  if (unit && !siteEntryAllowed(state, unit, { x: -1, y: -1, region: 'offboard' as Region }, { x: at.x, y: at.y, region: at.region ?? 'surface' }, true)) return true
+  if (unit && !siteEntryAllowed(state, unit, { x: -1, y: -1, region: 'offboard' as Region }, { x: at.x, y: at.y, region: summonRegion(at) }, true)) return true
   return false
 }
 
@@ -3058,7 +3061,8 @@ export function effectSummonUnit(state: GameState, unit: UnitState, genesisTarge
   // Giantess must not add her own "fall asleep" — so lifting the outside condition leaves her active.
   // ("at rest" disables are skipped here via `entering`, so a minion summoned into a Basilisk's zone
   // still fires its Genesis.)
-  if (survived && firesGenesisOnEntry(state, survived)) {
+  // (killed on entry and only lingering while its Deathrite resolves → it died: its Genesis is ignored too)
+  if (survived && !deathPending(state, survived.id) && firesGenesisOnEntry(state, survived)) {
     const genesis = getScript(survived.name)?.genesis
     if (genesis) genesis(makeCtx(state, survived.id, survived.controller, genesisTargets))
   }
@@ -3933,7 +3937,7 @@ export function checkStateBased(state: GameState): void {
       }
       u.x = cage.x
       u.y = cage.y
-      u.region = cage.region ?? 'surface'
+      u.region = cage.region
       tapUnit(state, u)
       u.counters = { ...u.counters, caged: 1 }
       return true
@@ -4061,26 +4065,22 @@ export function checkStateBased(state: GameState): void {
         pushLog(state, unit.controller, `${unit.name} regrows its wounded heads.`)
       }
       // illegal region occupancy
-      // An animated aura minion (Enchantress) lives on its enchantment, which is a
-      // SURFACE aura: it DIES — to the cemetery, dragging its aura along (onAnyDeath),
-      // rather than being banished like an ordinary oversized unit — if it ever leaves
-      // the surface. That covers being pulled into a void (a square with no site) AND
-      // being taken off the surface entirely (Burrowing underground, Submerged/flooded
-      // underwater): the aura cannot exist there, so the creature perishes.
+      // An animated aura minion (Enchantress) lives on its enchantment, and an aura occupies only the
+      // surface of sites and the void (codex).
       if (unit.counters?.animatedAura) {
-        // The minion IS its enchantment. It dies if the aura is gone (DISPELLED / banished —
-        // the animation has nothing left to embody), or if it ever leaves the surface (burrowed
-        // underground, submerged/flooded underwater — the aura can't exist there). onAnyDeath drops
-        // the aura; the shared card goes to the cemetery once. Over the void it is a minion there like
-        // any other: banished (an oversized one by the shared footprint rule below, Cloud City FAQ).
+        // The minion IS its enchantment. It DIES — to the cemetery, dragging its aura along (onAnyDeath) —
+        // if the aura is gone (DISPELLED / banished — the animation has nothing left to embody), or if it
+        // goes beneath a site (burrowed underground, submerged/flooded underwater — no aura can be there).
+        // Over the void it is a minion there like any other: banished unless it has Voidwalk (an oversized
+        // one by the shared footprint rule below, Cloud City FAQ).
         const auraGone = !state.auras[String(unit.counters.animatedAura)]
-        if (auraGone || unit.region !== 'surface') {
+        if (auraGone || !auraCanOccupy(unit.region)) { // gone beneath a site, where no aura can be
           killUnit(state, unit.id)
           changed = true
         } else if (unit.size === '2x2') {
           if (settleOversizedFootprint(state, unit) !== 'ok') changed = true
-        } else if (occupiedSquares(unit).some((s) => !siteAt(state, s.x, s.y))) {
-          banishUnit(state, unit.id)
+        } else if (occupiedSquares(unit).some((s) => !siteAt(state, s.x, s.y) && !canExistIn(state, unit, 'void', s.x, s.y))) {
+          banishUnit(state, unit.id) // over the void without Voidwalk
           changed = true
         }
         continue
@@ -4307,7 +4307,7 @@ function artifactCasterUnit(state: GameState, sourceId: string, controller: Play
   return {
     id: art.id, cardId: art.cardId, name: art.name,
     owner: state.cards[art.cardId]?.owner ?? controller, controller: ctrl ?? controller,
-    isAvatar: false, x: art.x, y: art.y, region: art.region ?? 'surface',
+    isAvatar: false, x: art.x, y: art.y, region: art.region,
     tapped: false, damage: 0, enteredTurn: -1, modifiers: [], carrying: [], carryingUnits: [], usedThisTurn: {},
   }
 }
@@ -4339,12 +4339,14 @@ interface ThenRef {
   at?: { x: number; y: number; region?: Region }
   extra?: any
   meta?: { kind: DamageSource['kind']; name?: string; elements?: string[] }
+  /** a borrowed ability's lender (makeCtx routeOverride) */
+  route?: string
 }
 
 function runThen(state: GameState, then: ThenRef | undefined): void {
   if (!then) return
   const fn = getScript(then.card)?.conts?.[then.key]
-  if (fn) fn(makeCtx(state, then.sourceId, then.controller, then.targets, then.at, then.extra, then.meta, then.card), then.ctx, null)
+  if (fn) fn(makeCtx(state, then.sourceId, then.controller, then.targets, then.at, then.extra, then.meta, then.card, then.route), then.ctx, null)
 }
 
 /** a paused drag of `unitId` runs `then` when it is done */
@@ -4428,6 +4430,10 @@ export function makeCtx(
   /** the card whose script this effect belongs to, for routing its follow-up prompts when the source has
    *  already left play (resolvePrompt passes the name it parsed from the `script:<card>:<key>` cont). */
   routeName?: string,
+  /** a BORROWED ability's lender (AbilityDef.contOwner — Vivien, Pallid Bust…): every prompt of its chain
+   *  routes to the lender's script, at any depth, though the source unit is the borrower. Carried along
+   *  in the prompt ctx as `__route` (and in a teleport's ThenRef) so each follow-up keeps it. */
+  routeOverride?: string,
 ): EffectAPI {
   // Resolved NOW, while the source is (usually) still in play: an effect that removes its own card and
   // THEN asks something (Ferryman's Coin banishes itself, then asks which cemetery) must still route that
@@ -4761,7 +4767,7 @@ export function makeCtx(
       // `then` (TeleportOpts): the caller's own continuation, run once the move is over — at once, or by
       // the resumed drag if a step's trigger made it stop (pushWalk)
       const then: ThenRef | undefined = opts?.then
-        ? { card: meta?.name ?? routeCardName, key: opts.then.key, ctx: opts.then.ctx ?? {}, sourceId, controller, targets, at, extra, meta }
+        ? { card: routeOverride ?? meta?.name ?? routeCardName, key: opts.then.key, ctx: opts.then.ctx ?? {}, sourceId, controller, targets, at, extra, meta, route: routeOverride }
         : undefined
       if (shielded(unitId)) { runThen(state, then); return false }
       const before = state.units[unitId]
@@ -4877,7 +4883,7 @@ export function makeCtx(
       // caster's (meta.name carries the spell name through cont chains). For a card
       // acting from a zone (hand/cemetery response spells — Valor, Dodge Roll), the
       // source isn't in play, so fall back to the card's own name by its id.
-      const cardName = meta?.name ?? source?.name ?? routeCardName
+      const cardName = routeOverride ?? meta?.name ?? source?.name ?? routeCardName
       let data = prompt.data ?? {}
       // GENERALIZED direction-picker preview: ANY cardinal-direction chooseOption prompt (Snowball,
       // Lava Flow, Cone of Flame, Rampage, Rolling Boulder…) automatically gets each direction's
@@ -4909,21 +4915,21 @@ export function makeCtx(
         title: prompt.title,
         data,
         cont: `script:${cardName}:${contKey}`,
-        ctx: { sourceId, controller, targets, at, extra, __meta: meta, __fromRealm: askedFromRealm(state, sourceId, meta), ...ctx },
+        ctx: { sourceId, controller, targets, at, extra, __meta: meta, __fromRealm: askedFromRealm(state, sourceId, meta), ...(routeOverride ? { __route: routeOverride } : {}), ...ctx },
       })
     },
     lucky: (options, contKey, display = 'options', ctxExtra = {}) => {
       const r = luckyCandidates(state, controller, options)
       if (!r.choose) return r.payload
       const source = state.units[sourceId] ?? state.artifacts[sourceId] ?? state.sites[sourceId] ?? state.auras[sourceId]
-      const cardName = meta?.name ?? source?.name ?? routeCardName
+      const cardName = routeOverride ?? meta?.name ?? source?.name ?? routeCardName
       pushPrompt(state, {
         player: r.chooser,
         kind: display === 'cards' ? 'chooseCards' : 'chooseOption',
         title: r.chooser === controller ? 'Lucky Charm: choose an outcome' : 'Determine the outcome',
         data: display === 'cards' ? { cards: r.options.map((o) => o.label), pick: 1, upTo: false } : { options: r.options.map((o) => o.label) },
         cont: `script:${cardName}:${contKey}`,
-        ctx: { sourceId, controller, targets, at, extra, __meta: meta, __fromRealm: askedFromRealm(state, sourceId, meta), ...ctxExtra, __opts: r.options.map((o) => o.payload), __labels: r.options.map((o) => o.label) },
+        ctx: { sourceId, controller, targets, at, extra, __meta: meta, __fromRealm: askedFromRealm(state, sourceId, meta), ...(routeOverride ? { __route: routeOverride } : {}), ...ctxExtra, __opts: r.options.map((o) => o.payload), __labels: r.options.map((o) => o.label) },
       })
       return undefined
     },

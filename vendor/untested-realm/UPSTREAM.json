@@ -2,6 +2,6 @@
   "source": "fork",
   "repo": "https://github.com/realms-cards/Untested-realm.git",
   "ref": "realms",
-  "commit": "74cb330535ba79db42bfd456e499c387e401b542",
-  "upstreamBase": "d128c51a066690a74734fc501f172879367e4537"
+  "commit": "08264005305fd3ebfeb3e1f9dfbc6dae52befa2e",
+  "upstreamBase": "1542aeb9b36edab74595a3ca93ab729b15425177"
 }

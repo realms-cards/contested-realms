@@ -1,5 +1,6 @@
 import { registerScript } from '../registry'
 import { nearbySquaresW, unitsAt } from '../../../engine/grid'
+import { summonRegion } from '../../../engine/statics'
 import type { Region } from '../../../engine/types'
 
 // 'Stealth / Can and must be cast to any location without allies nearby.'
@@ -8,7 +9,7 @@ import type { Region } from '../../../engine/types'
 registerScript('Lone Wolf', {
   summonAnywhere: true,
   summonFilter: (state, player, at) => {
-    const region = ((at as { region?: Region }).region ?? 'surface') as Region
+    const region = summonRegion(at as { region?: Region })
     const crowded = nearbySquaresW(state, at.x, at.y).some((sq) => unitsAt(state, sq.x, sq.y, region).some((u) => u.controller === player))
     return crowded ? 'Lone Wolf must be cast where no ally is nearby.' : null
   },

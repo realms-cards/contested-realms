@@ -78,7 +78,11 @@ export function deanimateExpiredAuras(state: GameState, player: PlayerId): void 
       const u = state.units[a.unitId]
       if (u) {
         const aura = state.auras[String(u.counters?.animatedAura ?? '')]
-        if (aura) aura.controller = u.controller
+        // Infiltrate's control lasts "until it no longer has Stealth": an aura is no minion and has no
+        // Stealth, so that control ends here and the aura goes back to the player it was taken from.
+        const inf = ((state.flow?.infiltrations ?? []) as { unitId: string; to: PlayerId }[]).find((c) => c.unitId === u.id)
+        if (inf) state.flow!.infiltrations = state.flow!.infiltrations.filter((c: { unitId: string }) => c.unitId !== u.id)
+        if (aura) aura.controller = inf ? inf.to : u.controller
         delete state.units[a.unitId]
         pushLog(state, player, `${u.name} settles back into a mere enchantment.`)
       }

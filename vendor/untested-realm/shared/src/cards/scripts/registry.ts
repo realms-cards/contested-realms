@@ -254,6 +254,9 @@ export interface CardScript {
   onUnitEnters?: (ctx: EffectAPI, entered: UnitState) => void
   /** a spell was cast by `by` (targets are the cast-time choices, if any) */
   onSpellCast?: (ctx: EffectAPI, by: PlayerId, cardName: string, casterId?: string, targets?: TargetRef[]) => void
+  /** an X-cost spell's X was settled on resolution (its cost "is X" from then on — FAQ, Assorted Animals).
+   *  X is the value chosen, before any cost modifier (a Merlin's Tower discount doesn't lower it). */
+  onXCostPaid?: (ctx: EffectAPI, by: PlayerId, cardName: string, x: number) => void
   /** this unit was struck by `striker` (combat or projectile) */
   /** `striker` is absent when a SITE strikes (Troll Bridge) */
   onSelfStruck?: (ctx: EffectAPI, striker?: UnitState) => void
@@ -599,7 +602,7 @@ export interface CardScript {
   auraSilencesSites?: boolean | ((state: GameState, site: SiteState) => boolean)
   /** aura: artifacts on covered squares lose their text. `true` hushes EVERY covered artifact (Acid Rain); a
    *  predicate only the ones it accepts (Man-made Ice Age: artifacts atop an affected site) */
-  auraSilencesArtifacts?: boolean | ((state: GameState, art: { x: number; y: number; region?: Region; carriedBy?: string | null }) => boolean)
+  auraSilencesArtifacts?: boolean | ((state: GameState, art: { x: number; y: number; region: Region; carriedBy?: string | null }) => boolean)
   /** aura: covered non-Ordinary sites only provide Water threshold (Atlantean Fate) */
   auraLimitsToWaterThreshold?: boolean
   /** aura: no site may be played on covered squares (Salt the Earth) */
